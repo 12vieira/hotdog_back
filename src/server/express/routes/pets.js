@@ -16,6 +16,8 @@ const createSchema = z.object({
   species: z.string().min(1),
   breed: z.string().optional().nullable(),
   sex: z.string().optional().nullable(),
+  latitude: z.coerce.number().optional().nullable(),
+  longitude: z.coerce.number().optional().nullable(),
   ageMonths: z.coerce.number().int().nonnegative().optional().nullable(),
   age: z.coerce.number().int().nonnegative().optional().nullable(),
   description: z.string().optional().nullable(),
@@ -31,6 +33,8 @@ const updateSchema = z.object({
   species: z.string().min(1).optional(),
   breed: z.string().optional().nullable(),
   sex: z.string().optional().nullable(),
+  latitude: z.coerce.number().optional().nullable(),
+  longitude: z.coerce.number().optional().nullable(),
   ageMonths: z.coerce.number().int().nonnegative().optional().nullable(),
   age: z.coerce.number().int().nonnegative().optional().nullable(),
   description: z.string().optional().nullable(),
@@ -105,6 +109,8 @@ function normalizeFields(fields) {
     species: get('species'),
     breed: get('breed'),
     sex: get('sex'),
+    latitude: get('latitude'),
+    longitude: get('longitude'),
     ageMonths: get('ageMonths'),
     age: get('age'),
     description: get('description'),
@@ -115,10 +121,104 @@ function normalizeFields(fields) {
 }
 
 router.get('/', async (req, res) => {
-  const sequelize = await ensureDatabase();
-  const Pet = initPetModel(sequelize);
-  const pets = await Pet.findAll({ order: [['createdAt', 'DESC']] });
-  return res.json(toPetDtoList(pets));
+  try {
+    const qLat = typeof req.query.lat !== 'undefined' ? Number(req.query.lat) : null;
+    const qLng = typeof req.query.lng !== 'undefined' ? Number(req.query.lng) : null;
+    const radiusKm = typeof req.query.radiusKm !== 'undefined' ? Number(req.query.radiusKm) : null;
+    // pagination
+    const rawLimit = typeof req.query.limit !== 'undefined' ? Number(req.query.limit) : null;
+    const rawPage = typeof req.query.page !== 'undefined' ? Number(req.query.page) : null;
+    const DEFAULT_LIMIT = 20;
+    const MAX_LIMIT = 100;
+    const limit = Number.isInteger(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, MAX_LIMIT) : DEFAULT_LIMIT;
+    const page = Number.isInteger(rawPage) && rawPage > 0 ? rawPage : 1;
+    const offset = (page - 1) * limit;
+
+    const sequelize = await ensureDatabase();
+    const Pet = initPetModel(sequelize);
+    const pets = await Pet.findAll({ order: [['createdAt', 'DESC']] });
+
+    const toRad = (v) => (v * Math.PI) / 180;
+    const R = 6371; // km
+    const haversine = (lat1, lon1, lat2, lon2) => {
+      if (lat1 == null || lon1 == null || lat2 == null || lon2 == null) return null;
+      const dLat = toRad(lat2 - lat1);
+      const dLon = toRad(lon2 - lon1);
+      const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+      const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+      return R * c;
+    };
+
+    let centerLat = null;
+    let centerLng = null;
+    const hasQueryCoords = !Number.isNaN(qLat) && !Number.isNaN(qLng) && qLat !== null && qLng !== null;
+    const hasRadius = radiusKm !== null && !Number.isNaN(radiusKm) && radiusKm > 0;
+
+    if (hasQueryCoords) {
+      centerLat = qLat;
+      centerLng = qLng;
+    } else if (hasRadius) {
+      // Use authenticated user's saved location as center
+      const token = getTokenFromRequest(req);
+      if (!token) return res.status(401).json({ error: 'Unauthorized' });
+      let payload;
+      try {
+        payload = verifyToken(token);
+      } catch (err) {
+        return res.status(401).json({ error: 'Invalid or expired token' });
+      }
+
+      const User = initUserModel(sequelize);
+      const user = await User.findByPk(payload.id);
+      if (!user || user.latitude == null || user.longitude == null) {
+        return res.status(400).json({ error: 'User location not available' });
+      }
+
+      centerLat = user.latitude;
+      centerLng = user.longitude;
+    }
+
+    if (centerLat !== null && centerLng !== null) {
+      const petsWithDistance = pets
+        .map((p) => {
+          const plain = typeof p.toJSON === 'function' ? p.toJSON() : p;
+          const dist = haversine(centerLat, centerLng, plain.latitude, plain.longitude);
+          return { plain, distance: dist };
+        })
+        .filter((x) => {
+          // if radius requested, filter out pets without coords or outside radius
+          if (hasRadius) {
+            if (x.distance == null) return false;
+            return x.distance <= radiusKm;
+          }
+          return true;
+        })
+        .sort((a, b) => {
+          if (a.distance == null && b.distance == null) return 0;
+          if (a.distance == null) return 1;
+          if (b.distance == null) return -1;
+          return a.distance - b.distance;
+        })
+        .map((x) => {
+          x.plain.distance = x.distance;
+          return x.plain;
+        });
+
+      const total = petsWithDistance.length;
+      const pageSlice = petsWithDistance.slice(offset, offset + limit);
+      res.setHeader('X-Total-Count', String(total));
+      return res.json(toPetDtoList(pageSlice));
+    }
+
+    // no center coords: paginate the raw list
+    const total = pets.length;
+    const pageSlice = pets.slice(offset, offset + limit);
+    res.setHeader('X-Total-Count', String(total));
+    return res.json(toPetDtoList(pageSlice));
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ error: 'Server error' });
+  }
 });
 
 router.post('/', async (req, res) => {
@@ -158,6 +258,8 @@ router.post('/', async (req, res) => {
       sex: data.sex || null,
       ageMonths: data.ageMonths ?? data.age ?? null,
       description: data.description ?? data.bio ?? null,
+      latitude: data.latitude ?? null,
+      longitude: data.longitude ?? null,
       city: data.city || null,
       state: data.state || null,
       mainPhoto: data.mainPhoto || null,
@@ -232,6 +334,8 @@ router.put('/:id', async (req, res) => {
 
     await pet.update({
       ...data,
+      latitude: data.latitude ?? pet.latitude,
+      longitude: data.longitude ?? pet.longitude,
       breed: data.breed ?? pet.breed,
       sex: data.sex ?? pet.sex,
       ageMonths: data.ageMonths ?? data.age ?? pet.ageMonths,

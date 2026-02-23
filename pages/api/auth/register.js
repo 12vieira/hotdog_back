@@ -13,6 +13,7 @@ const schema = z.object({
   cidade: z.string().optional(),
   estado: z.string().optional(),
   foto: z.string().optional(),
+  cep: z.string().optional(),
 });
 
 async function handler(req, res) {
@@ -32,14 +33,29 @@ async function handler(req, res) {
     }
 
     const passwordHash = await bcrypt.hash(data.password, 10);
+
+    const { lookupCep, geocodeByCep } = require('../../../src/server/utils/geocode');
+    let cepInfo = null;
+    let coords = null;
+    if (data.cep) {
+      const result = await geocodeByCep(data.cep);
+      if (result) {
+        cepInfo = result.info;
+        coords = result.coords;
+      }
+    }
+
     const user = await User.create({
       name: data.name,
       email: data.email,
       passwordHash,
       telefone: data.telefone || null,
-      cidade: data.cidade || null,
-      estado: data.estado || null,
+      cidade: cepInfo?.city || data.cidade || null,
+      estado: cepInfo?.state || data.estado || null,
       foto: data.foto || null,
+      cep: cepInfo?.cep || data.cep || null,
+      latitude: coords?.latitude ?? null,
+      longitude: coords?.longitude ?? null,
     });
 
     const token = signToken({ id: user.id, email: user.email });

@@ -42,6 +42,18 @@ function initUserModel(sequelize) {
         type: DataTypes.TEXT,
         allowNull: true,
       },
+      cep: {
+        type: DataTypes.STRING,
+        allowNull: true,
+      },
+      latitude: {
+        type: DataTypes.FLOAT,
+        allowNull: true,
+      },
+      longitude: {
+        type: DataTypes.FLOAT,
+        allowNull: true,
+      },
     },
     {
       tableName: 'users',

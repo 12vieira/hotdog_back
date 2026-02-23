@@ -50,6 +50,14 @@ function initPetModel(sequelize) {
         allowNull: true,
         defaultValue: [],
       },
+      latitude: {
+        type: DataTypes.FLOAT,
+        allowNull: true,
+      },
+      longitude: {
+        type: DataTypes.FLOAT,
+        allowNull: true,
+      },
       city: {
         type: DataTypes.STRING,
         allowNull: true,

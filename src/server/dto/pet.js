@@ -16,8 +16,11 @@ function toPetDto(pet) {
     city: plain.city,
     state: plain.state,
     location,
+    latitude: plain.latitude ?? null,
+    longitude: plain.longitude ?? null,
     mainPhoto: plain.mainPhoto || null,
     additionalPhotos: Array.isArray(plain.additionalPhotos) ? plain.additionalPhotos : [],
+    distance: typeof plain.distance === 'number' ? Number(plain.distance.toFixed(2)) : undefined,
     createdAt: plain.createdAt,
     updatedAt: plain.updatedAt,
   };
