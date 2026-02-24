@@ -22,7 +22,20 @@ router.get('/', async (req, res) => {
       return res.status(404).json({ error: 'User not found' });
     }
 
-    return res.json({ id: user.id, name: user.name, email: user.email });
+    return res.json({
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      telefone: user.telefone || null,
+      cidade: user.cidade || null,
+      estado: user.estado || null,
+      foto: user.foto || null,
+      cep: user.cep || null,
+      latitude: user.latitude ?? null,
+      longitude: user.longitude ?? null,
+      createdAt: user.createdAt,
+      updatedAt: user.updatedAt,
+    });
   } catch (err) {
     console.error(err);
     return res.status(401).json({ error: 'Invalid or expired token' });
